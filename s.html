@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>ATS Pipeline Simulator — Company-style Shortlisting</title>
+
+<!-- client libs -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.4.2/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+  :root{--bg:#0d1320;--panel:#0f1724;--muted:#9fb0c2;--accent:#34d0ff;--ok:#9cffc2;--bad:#ff9aa2}
+  body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(#07101a,#0b1220);color:#e8f3fb;padding:18px}
+  .wrap{max-width:1150px;margin:0 auto}
+  h1{margin:0 0 6px;font-size:20px}
+  .grid{display:grid;gap:14px}
+  .grid-2{grid-template-columns:1fr 420px}
+  .panel{background:var(--panel);border-radius:10px;padding:14px;border:1px solid rgba(255,255,255,0.03)}
+  textarea{width:100%;min-height:120px;background:#071018;border:1px solid #153140;color:#dff; padding:10px;border-radius:8px}
+  input,select,button{padding:8px;border-radius:8px;border:0;background:#03333f;color:#e8f3fb;cursor:pointer}
+  button.secondary{background:#14313a}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .muted{color:var(--muted);font-size:13px}
+  .chip{display:inline-block;padding:6px 8px;border-radius:999px;background:#071923;margin:4px;border:1px solid #10323a}
+  .chip.ok{background:#082718;color:#04250b;border-color:#1f5a36}
+  .chip.bad{background:#3b1416;color:#ffd7d7;border-color:#5b2326}
+  table{width:100%;border-collapse:collapse;margin-top:8px}
+  th,td{padding:8px;border-bottom:1px solid rgba(255,255,255,0.03);text-align:left}
+  pre.log{background:#051018;padding:10px;border-radius:8px;height:220px;overflow:auto;color:#cde}
+  footer{margin-top:12px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ATS Pipeline Simulator — Company-style Shortlisting</h1>
+  <p class="muted">Simulates how an ATS parses, scores and shortlists resumes. JD optional — use preset or paste JD.</p>
+
+  <div class="grid grid-2">
+    <div class="panel">
+      <h3>1) Upload Resume</h3>
+      <input id="resumeFile" type="file" accept=".pdf,.docx"/>
+      <div class="muted">Extracted resume text — you may edit to correct extraction issues.</div>
+      <textarea id="resumeText" placeholder="Resume text will appear here..."></textarea>
+
+      <h3 style="margin-top:12px">2) Job Description (optional)</h3>
+      <input id="jdFile" type="file" accept=".pdf,.docx"/>
+      <textarea id="jdText" placeholder="Paste Job Description here (optional)."></textarea>
+
+      <div class="row" style="margin-top:10px">
+        <button id="btnClean" class="secondary">Quick Clean Text</button>
+        <button id="btnAuto" class="secondary">Extract JD Keywords</button>
+      </div>
+
+      <h3 style="margin-top:12px">3) Company Role Preset (used when JD empty)</h3>
+      <select id="companyPreset">
+        <option value="none">-- none (use default) --</option>
+        <option value="cognizant">Cognizant — GenC (freshers)</option>
+        <option value="tcs">TCS — NQT</option>
+        <option value="infosys">Infosys — System Engineer</option>
+        <option value="wipro">Wipro — Project Engineer</option>
+        <option value="accenture">Accenture — ASE</option>
+      </select>
+
+      <h3 style="margin-top:12px">4) Eligibility Rules (simulated)</h3>
+      <div class="row">
+        <label class="muted">Min CGPA</label>
+        <input id="minCgpa" type="number" min="0" max="10" step="0.01" value="6.5" style="width:110px"/>
+        <label class="muted">Allow backlogs?</label>
+        <select id="allowBacklogs"><option value="no">No</option><option value="yes">Yes</option></select>
+        <label class="muted">Grad year window</label>
+        <select id="gradWindow"><option value="1">1yr</option><option value="2" selected>2yr</option><option value="3">3yr</option></select>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Run ATS Simulation</h3>
+      <div class="row">
+        <button id="btnRun" style="flex:1">Run ATS Simulation</button>
+        <button id="btnReport" class="secondary">Download PDF Report</button>
+      </div>
+
+      <h3 style="margin-top:12px">Scoring / thresholds</h3>
+      <div class="muted">Adjust these if you want to simulate stricter/looser filters.</div>
+      <div style="margin-top:8px" class="row">
+        <label class="muted">Required weight</label>
+        <input id="reqWeight" type="number" min="1" max="10" value="3" style="width:70px"/>
+        <label class="muted">Preferred weight</label>
+        <input id="prefWeight" type="number" min="0" max="5" value="1" style="width:70px"/>
+      </div>
+      <div style="margin-top:8px">
+        <label class="muted">Shortlist threshold (%)</label>
+        <input id="threshold" type="number" min="1" max="100" value="65" style="width:90px"/>
+      </div>
+
+      <h3 style="margin-top:12px">Pipeline log</h3>
+      <pre id="pipelineLog" class="log"></pre>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <h3>Summary & Explanation</h3>
+    <div class="row">
+      <div style="flex:1">
+        <div class="muted">Final weighted score:</div>
+        <div style="font-size:28px;font-weight:800" id="finalScore">—</div>
+        <div class="muted" id="finalDecision"></div>
+      </div>
+      <div style="width:420px">
+        <div class="muted">Matched / Missing (top items)</div>
+        <div id="matchChips" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <h4 style="margin-top:12px">Breakdown</h4>
+    <table>
+      <thead><tr><th>Category</th><th>Matched</th><th>Targets</th><th>Weighted Score</th></tr></thead>
+      <tbody id="breakdownBody"></tbody>
+    </table>
+  </div>
+
+  <footer>
+    <p class="muted">This is a simulator to help you understand ATS behavior. Do not add skills you do not have.</p>
+  </footer>
+</div>
+
+<script>
+/* ---------- Preset required/preferred lists (realistic campus-hiring patterns) ---------- */
+const PRESETS = {
+  cognizant: {
+    name: "Cognizant GenC",
+    required: ["Java","SQL","Problem Solving","Communication Skills","SDLC"],
+    preferred: ["Python","Git","HTML","CSS","JavaScript","Agile","Testing","Debugging","OOP","Database"]
+  },
+  tcs: {
+    name: "TCS NQT",
+    required: ["Data Structures","Algorithms","Problem Solving","Quantitative Aptitude","Programming Logic"],
+    preferred: ["Java","Python","C","OOP","SQL","OS","Networking"]
+  },
+  infosys: {
+    name: "Infosys SE",
+    required: ["Java","Problem Solving","Communication Skills","Testing"],
+    preferred: ["Python","SQL","Git","Agile","HTML","CSS","JavaScript"]
+  },
+  wipro: {
+    name: "Wipro PE",
+    required: ["Java","SDLC","Problem Solving","Communication Skills"],
+    preferred: ["Testing","Git","REST API","Database","HTML","CSS"]
+  },
+  accenture: {
+    name: "Accenture ASE",
+    required: ["Java","SDLC","Agile","Problem Solving"],
+    preferred: ["Cloud","Python","SQL","REST API","Git"]
+  }
+};
+
+/* ---------- helpers ---------- */
+function cleanText(s){
+  if(!s) return "";
+  return s.replace(/\r/g," ")
+          .replace(/\u2013|\u2014/g,"-")
+          .replace(/[“”]/g,'"').replace(/[‘’]/g,"'")
+          .replace(/-\s*\n\s*/g,"")          // join hyphen line breaks
+          .replace(/\n+/g," \n ")
+          .replace(/\s+/g," ")
+          .trim();
+}
+
+function extractKeywordsFromJD(jd, top=50){
+  if(!jd) return [];
+  const clean = jd.toLowerCase().replace(/[^a-z0-9\s\+\#\.]/g," ");
+  const toks = clean.split(/\s+/).filter(Boolean);
+  const freq = {};
+  for(let i=0;i<toks.length;i++){
+    const w=toks[i]; if(w.length<3) continue;
+    freq[w]=(freq[w]||0)+1;
+    if(i+1<toks.length && toks[i+1].length>2){
+      const bi = w+" "+toks[i+1]; freq[bi]=(freq[bi]||0)+1;
+    }
+  }
+  const arr = Object.entries(freq).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+  return arr.slice(0,top).map(t => t.split(" ").map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" "));
+}
+
+function containsPhrase(text, phrase){
+  if(!phrase) return false;
+  const t = (text||"").toLowerCase();
+  const p = phrase.toLowerCase().replace(/\s+/g," ").trim();
+  const safe = p.replace(/[-/]/g,"[\\-\\/ ]?");
+  const re = new RegExp("\\b"+safe+"\\b","i");
+  return re.test(t);
+}
+
+/* ---------- file parsing ---------- */
+const resumeFileEl = document.getElementById('resumeFile');
+const jdFileEl = document.getElementById('jdFile');
+const resumeTextEl = document.getElementById('resumeText');
+const jdTextEl = document.getElementById('jdText');
+
+resumeFileEl.addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if(!f) return;
+  if(f.name.toLowerCase().endsWith(".pdf")) readPDF(f, resumeTextEl);
+  else if(f.name.toLowerCase().endsWith(".docx")) readDOCX(f, resumeTextEl);
+  else alert("Upload PDF or DOCX resume.");
+});
+jdFileEl.addEventListener('change', async (e)=> {
+  const f = e.target.files[0]; if(!f) return;
+  if(f.name.toLowerCase().endsWith(".pdf")) readPDF(f, jdTextEl);
+  else if(f.name.toLowerCase().endsWith(".docx")) readDOCX(f, jdTextEl);
+  else alert("Upload PDF or DOCX JD.");
+});
+
+async function readPDF(file, targetEl){
+  try{
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
+    let out = "";
+    for(let i=1;i<=pdf.numPages;i++){
+      const page = await pdf.getPage(i);
+      const ct = await page.getTextContent();
+      out += ct.items.map(it=>it.str).join(" ") + "\n";
+    }
+    targetEl.value = cleanText(out);
+  }catch(err){ alert("PDF read error: "+err.message); }
+}
+async function readDOCX(file, targetEl){
+  try{
+    const buf = await file.arrayBuffer();
+    const res = await mammoth.extractRawText({arrayBuffer:buf});
+    targetEl.value = cleanText(res.value);
+  }catch(err){ alert("DOCX read error: "+err.message); }
+}
+
+/* ---------- section detection (basic) ---------- */
+function segmentResume(text){
+  const t = text.replace(/\r/g,"\n");
+  const lines = t.split(/\n/).map(x=>x.trim()).filter(Boolean);
+  const sections = {skills:"",projects:"",experience:"",summary:"",education:"",other:""};
+  let cur = "other";
+  for(let ln of lines){
+    const L = ln.toLowerCase();
+    if(/\b(skill|technical skills|skills)\b/.test(L)) cur="skills";
+    else if(/\b(projects|academic projects|project)\b/.test(L)) cur="projects";
+    else if(/\b(experience|internship|work experience|professional experience)\b/.test(L)) cur="experience";
+    else if(/\b(objective|career objective|summary|professional summary)\b/.test(L)) cur="summary";
+    else if(/\b(education|qualification|academic)\b/.test(L)) cur="education";
+    sections[cur] += " " + ln;
+  }
+  if(!sections.skills){
+    const m = text.match(/(skills?:\s*)([^.\n]+)/i);
+    if(m) sections.skills = m[2];
+  }
+  return sections;
+}
+
+/* ---------- run simulation ---------- */
+const btnRun = document.getElementById('btnRun');
+const pipelineLog = document.getElementById('pipelineLog');
+const finalScoreEl = document.getElementById('finalScore');
+const finalDecisionEl = document.getElementById('finalDecision');
+const matchChips = document.getElementById('matchChips');
+const breakdownBody = document.getElementById('breakdownBody');
+
+btnRun.addEventListener('click', () => {
+  pipelineLog.textContent = ""; finalScoreEl.textContent = "—"; finalDecisionEl.textContent = ""; matchChips.innerHTML = ""; breakdownBody.innerHTML = "";
+  // stage 1: format check
+  log("Stage 1 — File & format checks");
+  const rawResume = resumeTextEl.value || "";
+  if(!rawResume.trim()){ log("ERROR: No resume text found. Upload a resume first.",true); alert("Please upload or paste resume text."); return; }
+  if(/%[^\\]/.test(rawResume)) log("Note: found '%' not escaped for LaTeX (if using LaTeX use \\%).");
+  if(rawResume.length<50) log("Warning: extracted resume is very short — check extraction.",true);
+
+  // stage 2: cleaning & segmentation
+  log("\nStage 2 — Extract & clean text");
+  const resumeClean = cleanText(rawResume);
+  log("Cleaned resume: joined hyphenated line-breaks and normalized whitespace.");
+
+  const seg = segmentResume(resumeClean);
+  log("Detected sections: " + Object.keys(seg).filter(k=>seg[k].trim()).join(", "));
+
+  // stage 3: build target list (from JD or preset or default)
+  log("\nStage 3 — Build keyword targets (required/preferred)");
+  const jdRaw = jdTextEl.value.trim();
+  let required = [], preferred = [], usedSource = "";
+  if(jdRaw){
+    usedSource = "Job Description (user-provided)";
+    const keys = extractKeywordsFromJD(jdRaw, 60);
+    // heuristic: top 8 required, next 20 preferred
+    required = keys.slice(0,8);
+    preferred = keys.slice(8, 40);
+    log(`Extracted ${keys.length} JD keywords -> top ${required.length} required, ${preferred.length} preferred.`);
+  } else {
+    const preset = document.getElementById('companyPreset').value;
+    if(preset !== "none" && PRESETS[preset]){
+      usedSource = `Preset: ${PRESETS[preset].name}`;
+      required = PRESETS[preset].required.slice();
+      preferred = PRESETS[preset].preferred.slice();
+      log(`Using preset ${PRESETS[preset].name}: ${required.length} required, ${preferred.length} preferred.`);
+    } else {
+      usedSource = "Default Universal Fresher";
+      // default
+      required = ["Java","SQL","Problem Solving","Communication Skills","SDLC"];
+      preferred = ["Python","C","C++","HTML","CSS","JavaScript","Git","OOP","Testing","Agile","Database"];
+      log("No JD/preset — using Universal default skill set.");
+    }
+  }
+
+  // stage 4: eligibility checks (education/backlogs/grad year)
+  log("\nStage 4 — Eligibility checks (education, CGPA, backlogs, grad year)");
+  // try to find cgpa or percent in resume
+  const minCgpa = parseFloat(document.getElementById('minCgpa').value) || 0;
+  const allowBacklogs = document.getElementById('allowBacklogs').value === "yes";
+  const gradWindow = parseInt(document.getElementById('gradWindow').value) || 2;
+
+  // naive extraction of cgpa and year/backlog
+  const cgpaMatch = resumeClean.match(/\b([0-9]\.\d{1,2})\b/);
+  const cgpa = cgpaMatch ? parseFloat(cgpaMatch[1]) : null;
+  if(cgpa!==null) log(`Found numeric CGPA-like value: ${cgpa}`);
+  else log("No explicit CGPA found (check Education section).");
+
+  const yearMatch = resumeClean.match(/\b(20(1[5-9]|2[0-5]|3[0-9]))\b/); // years ~2015-2039
+  const gradYear = yearMatch ? parseInt(yearMatch[0]) : null;
+  if(gradYear) log(`Found year in resume: ${gradYear}`);
+  else log("No graduation year detected.");
+
+  // backlog detection heuristics
+  const backlogFound = /\b(backlog|arrear|arrears)\b/i.test(resumeClean);
+  if(backlogFound) log("Backlog/arrear mentioned in resume.");
+  else log("No backlog mention detected.");
+
+  // evaluate eligibility
+  let eligibilityOk = true;
+  if(cgpa !== null && cgpa < minCgpa){ log(`FAIL: CGPA ${cgpa} < required ${minCgpa}` , true); eligibilityOk = false; }
+  if(!allowBacklogs && backlogFound){ log("FAIL: Backlogs not allowed by settings.", true); eligibilityOk = false; }
+  if(gradYear && (new Date().getFullYear() - gradYear) > gradWindow){ log(`FAIL: Grad year ${gradYear} outside allowed window (${gradWindow} yrs).`, true); eligibilityOk = false; }
+
+  // stage 5: keyword matching (weighted)
+  log("\nStage 5 — Keyword matching & weighted scoring");
+  const reqW = parseFloat(document.getElementById('reqWeight').value) || 3;
+  const prefW = parseFloat(document.getElementById('prefWeight').value) || 1;
+  const threshold = parseFloat(document.getElementById('threshold').value) || 65;
+
+  const matchedReq = [], missingReq = [];
+  required.forEach(k=> {
+    if(containsPhrase(resumeClean, k)) matchedReq.push(k);
+    else missingReq.push(k);
+  });
+  const matchedPref = [], missingPref = [];
+  preferred.forEach(k=> {
+    if(containsPhrase(resumeClean, k)) matchedPref.push(k);
+    else missingPref.push(k);
+  });
+
+  // compute weights
+  const matchedReqWeight = matchedReq.length * reqW;
+  const matchedPrefWeight = matchedPref.length * prefW;
+  const totalPossible = (required.length * reqW) + (preferred.length * prefW) || 1;
+  const score = Math.round(((matchedReqWeight + matchedPrefWeight) / totalPossible) * 100);
+
+  log(`Matched required: ${matchedReq.length}/${required.length}`);
+  log(`Matched preferred: ${matchedPref.length}/${preferred.length}`);
+  log(`Weighted score = ${score}% (threshold ${threshold}%)`);
+
+  // stage 6: final decision
+  log("\nStage 6 — Final decision");
+  let shortList = score >= threshold && eligibilityOk;
+  if(shortList) log("Decision: SHORTLIST (meets score & eligibility).", false);
+  else {
+    log("Decision: REJECT (failed score or eligibility).", true);
+    if(!eligibilityOk) log("Primary cause: Eligibility check failed (CGPA/backlogs/grad year).", true);
+    else log("Primary cause: Score below threshold.", true);
+  }
+
+  // render summary
+  finalScoreEl.textContent = score + "%";
+  finalDecisionEl.textContent = shortList ? "SHORTLIST (Pass)" : "REJECT (Fail)";
+
+  matchChips.innerHTML = "";
+  matchedReq.slice(0,20).forEach(k=> { const sp=document.createElement('span'); sp.className='chip ok'; sp.textContent=k; matchChips.appendChild(sp); });
+  matchedPref.slice(0,20).forEach(k=> { const sp=document.createElement('span'); sp.className='chip'; sp.textContent=k; matchChips.appendChild(sp); });
+
+  breakdownBody.innerHTML = "";
+  const addRow = (cat, matched, total, weighted) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${cat}</td><td>${matched}</td><td>${total}</td><td>${weighted}</td>`;
+    breakdownBody.appendChild(tr);
+  };
+  addRow("Required", matchedReq.length, required.length, (Math.round((matchedReqWeight / totalPossible)*10000)/100) + "%");
+  addRow("Preferred", matchedPref.length, preferred.length, (Math.round((matchedPrefWeight / totalPossible)*10000)/100) + "%");
+
+  // fill missing lists UI (in log area for now)
+  pipelineLog.textContent += "\n\n--- Missing required ---\n" + (missingReq.length? missingReq.join(", ") : "None");
+  pipelineLog.textContent += "\n\n--- Missing preferred ---\n" + (missingPref.length? missingPref.join(", ") : "None");
+
+  // save last report for PDF export
+  window.__ATS_REPORT = {
+    score, threshold, shortList, usedSource,
+    required, preferred, matchedReq, missingReq, matchedPref, missingPref,
+    eligibility: {cgpa, minCgpa, backlogFound, allowBacklogs, gradYear, gradWindow}
+  };
+});
+
+/* ---------- logging helper ---------- */
+function log(msg, isError){
+  const p = pipelineLog;
+  if(isError) p.textContent += "⚠ " + msg + "\n";
+  else p.textContent += "- " + msg + "\n";
+}
+
+/* ---------- export PDF ---------- */
+document.getElementById('btnReport').addEventListener('click', async()=>{
+  const r = window.__ATS_REPORT;
+  if(!r) return alert("Run simulation first.");
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({unit:'pt', format:'a4'});
+  let y=40, left=40;
+  doc.setFontSize(16); doc.text("ATS Simulation Report", left, y); y+=18;
+  doc.setFontSize(11); doc.text(`Score: ${r.score}%   Decision: ${r.shortList? "SHORTLIST":"REJECT"}`, left, y); y+=14;
+  doc.text(`Threshold: ${r.threshold}%   Source: ${r.usedSource || "Preset/Default"}`, left, y); y+=18;
+  doc.text("Matched Required:", left, y); y+=12;
+  r.matchedReq.slice(0,50).forEach(m=>{ doc.text("- "+m, left+8, y); y+=12; if(y>740){ doc.addPage(); y=40; }});
+  y+=8; doc.text("Missing Required:", left, y); y+=12;
+  r.missingReq.slice(0,50).forEach(m=>{ doc.text("- "+m, left+8, y); y+=12; if(y>740){ doc.addPage(); y=40; }});
+  doc.addPage(); y=40; doc.text("Matched Preferred:", left, y); y+=12;
+  r.matchedPref.slice(0,200).forEach(m=>{ doc.text("- "+m, left+8, y); y+=12; if(y>740){ doc.addPage(); y=40; }});
+  y+=8; doc.text("Missing Preferred:", left, y); y+=12;
+  r.missingPref.slice(0,200).forEach(m=>{ doc.text("- "+m, left+8, y); y+=12; if(y>740){ doc.addPage(); y=40; }});
+  doc.save("ats_simulation_report.pdf");
+});
+
+/* ---------- quick buttons ---------- */
+document.getElementById('btnClean').addEventListener('click', ()=>{
+  resumeTextEl.value = cleanText(resumeTextEl.value);
+  jdTextEl.value = cleanText(jdTextEl.value);
+  alert("Cleaned resume and JD text.");
+});
+document.getElementById('btnAuto').addEventListener('click', ()=>{
+  const jd = jdTextEl.value.trim();
+  if(!jd){ alert("Paste JD first."); return; }
+  const keys = extractKeywordsFromJD(jd, 60);
+  document.getElementById('jdText').value = jd + "\n\n\n[Top keywords:]\n" + keys.slice(0,40).join(", ");
+  alert("Extracted top JD keywords appended to JD text.");
+});
+</script>
+</body>
+</html>
